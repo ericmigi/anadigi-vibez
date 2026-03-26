@@ -51,7 +51,6 @@
 // ============================================================
 static Window *s_window;
 static Layer *s_canvas;
-static TextLayer *s_time_layer;
 static TextLayer *s_day_layer;
 
 static GPath *s_hour_path;
@@ -207,6 +206,92 @@ static void draw_shimmer(GContext *ctx, GPoint center) {
     graphics_draw_line(ctx, start, end);
   }
 #endif
+}
+
+// ============================================================
+// 7-segment LCD display
+// ============================================================
+
+// Segment flags: bit 0=a(top), 1=b(TR), 2=c(BR), 3=d(bot), 4=e(BL), 5=f(TL), 6=g(mid)
+static const uint8_t SEG_MAP[10] = {
+  0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F
+};
+
+static void draw_7seg(GContext *ctx, int16_t x, int16_t y,
+                      int digit, int16_t dw, int16_t dh, int16_t st) {
+  if (digit < 0 || digit > 9) return;
+  uint8_t s = SEG_MAP[digit];
+  int16_t hh = dh / 2;
+  int16_t g = 1;  // corner gap for authentic LCD look
+
+  // a: top horizontal (shifted down 2px to align with vertical tops)
+  if (s & 0x01)
+    graphics_fill_rect(ctx, GRect(x+st+g, y+2, dw-2*st-2*g, st), 0, GCornerNone);
+  // b: top-right vertical
+  if (s & 0x02)
+    graphics_fill_rect(ctx, GRect(x+dw-st, y+st+g, st, hh-st-2*g), 0, GCornerNone);
+  // c: bottom-right vertical
+  if (s & 0x04)
+    graphics_fill_rect(ctx, GRect(x+dw-st, y+hh+g, st, hh-st-2*g), 0, GCornerNone);
+  // d: bottom horizontal (shifted up 2px to align with vertical bottoms)
+  if (s & 0x08)
+    graphics_fill_rect(ctx, GRect(x+st+g, y+dh-st-2, dw-2*st-2*g, st), 0, GCornerNone);
+  // e: bottom-left vertical
+  if (s & 0x10)
+    graphics_fill_rect(ctx, GRect(x, y+hh+g, st, hh-st-2*g), 0, GCornerNone);
+  // f: top-left vertical
+  if (s & 0x20)
+    graphics_fill_rect(ctx, GRect(x, y+st+g, st, hh-st-2*g), 0, GCornerNone);
+  // g: middle horizontal
+  if (s & 0x40)
+    graphics_fill_rect(ctx, GRect(x+st+g, y+hh-st/2, dw-2*st-2*g, st), 0, GCornerNone);
+}
+
+static void draw_digital_time(GContext *ctx, GRect lcd) {
+  int16_t dw = 18;  // digit width
+  int16_t dh = 28;  // digit height
+  int16_t st = 3;   // segment thickness
+  int16_t sp = 3;   // digit spacing
+  int16_t col_w = 8; // colon gap
+
+  // Vertical center in LCD
+  int16_t dy = lcd.origin.y + (lcd.size.h - dh) / 2;
+
+  // Time digits
+  int hour = s_time.tm_hour;
+  if (!clock_is_24h_style()) {
+    hour = hour % 12;
+    if (hour == 0) hour = 12;
+  }
+
+  graphics_context_set_fill_color(ctx, COLOR_LCD_TEXT);
+
+  // Starting X: left portion of LCD with margin
+  int16_t dx = lcd.origin.x + 6;
+
+  // H1 (skip leading zero in 12h mode)
+  int h1 = hour / 10;
+  if (clock_is_24h_style() || h1 > 0)
+    draw_7seg(ctx, dx, dy, h1, dw, dh, st);
+  dx += dw + sp;
+
+  // H2
+  draw_7seg(ctx, dx, dy, hour % 10, dw, dh, st);
+  dx += dw + sp;
+
+  // Colon (two dots)
+  int16_t dot = st;
+  int16_t col_x = dx + col_w / 2 - dot / 2;
+  graphics_fill_rect(ctx, GRect(col_x, dy + dh / 4 - dot / 2, dot, dot), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(col_x, dy + 3 * dh / 4 - dot / 2, dot, dot), 0, GCornerNone);
+  dx += col_w;
+
+  // M1
+  draw_7seg(ctx, dx, dy, s_time.tm_min / 10, dw, dh, st);
+  dx += dw + sp;
+
+  // M2
+  draw_7seg(ctx, dx, dy, s_time.tm_min % 10, dw, dh, st);
 }
 
 static void draw_lcd(GContext *ctx, GRect bounds) {
@@ -382,6 +467,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   draw_shimmer(ctx, center);
   draw_markers(ctx, center, hw, hh_top, hh_bot, cr);
   draw_lcd(ctx, bounds);       // LCD covers bottom markers + shimmer
+  draw_digital_time(ctx, get_lcd_rect(bounds));
   draw_labels(ctx, center);
   draw_hands(ctx, center);
 }
@@ -394,11 +480,6 @@ static void update_time(void) {
   time_t now = time(NULL);
   struct tm *t = localtime(&now);
   s_time = *t;
-
-  static char time_buf[8];
-  strftime(time_buf, sizeof(time_buf),
-    clock_is_24h_style() ? "%H:%M" : "%I:%M", t);
-  text_layer_set_text(s_time_layer, time_buf);
 
   static char day_buf[4];
   strftime(day_buf, sizeof(day_buf), "%a", t);
@@ -431,23 +512,14 @@ static void window_load(Window *window) {
 
   GRect lcd = get_lcd_rect(bounds);
 
-  int16_t time_w = lcd.size.w - 40;
-  int16_t day_font_h = 20;   // GOTHIC_18 approximate rendered height
-  int16_t time_y = lcd.origin.y - 4; // Compensate for LECO_32 built-in top padding
-  int16_t day_y  = lcd.origin.y + (lcd.size.h - day_font_h) / 2;
-
-  s_time_layer = text_layer_create(
-    GRect(lcd.origin.x + 4, time_y, time_w, lcd.size.h));
-  text_layer_set_background_color(s_time_layer, GColorClear);
-  text_layer_set_text_color(s_time_layer, COLOR_LCD_TEXT);
-  text_layer_set_font(s_time_layer,
-    fonts_get_system_font(FONT_KEY_LECO_32_BOLD_NUMBERS));
-  text_layer_set_text_alignment(s_time_layer, GTextAlignmentCenter);
-  layer_add_child(root, text_layer_get_layer(s_time_layer));
+  // Day label: right portion of LCD, vertically centered
+  // Time digits (left portion) drawn on canvas via 7-segment renderer
+  int16_t day_font_h = 20;
+  int16_t day_y = lcd.origin.y + (lcd.size.h - day_font_h) / 2 - 2;
+  int16_t day_x = lcd.origin.x + lcd.size.w - 40;
 
   s_day_layer = text_layer_create(
-    GRect(lcd.origin.x + time_w, day_y,
-          lcd.size.w - time_w - 4, day_font_h));
+    GRect(day_x, day_y, 38, day_font_h));
   text_layer_set_background_color(s_day_layer, GColorClear);
   text_layer_set_text_color(s_day_layer, COLOR_LCD_TEXT);
   text_layer_set_font(s_day_layer,
@@ -461,7 +533,6 @@ static void window_load(Window *window) {
 
 static void window_unload(Window *window) {
   tick_timer_service_unsubscribe();
-  text_layer_destroy(s_time_layer);
   text_layer_destroy(s_day_layer);
   gpath_destroy(s_hour_path);
   gpath_destroy(s_min_path);
