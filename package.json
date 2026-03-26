@@ -15,7 +15,8 @@
     "targetPlatforms": [
       "emery",
       "basalt",
-      "diorite"
+      "diorite",
+      "gabbro"
     ],
     "watchapp": {
       "watchface": true

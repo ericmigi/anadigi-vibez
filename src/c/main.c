@@ -59,19 +59,34 @@ static GPath *s_min_path;
 static struct tm s_time;
 
 // Hand paths (Y negative = toward 12 o'clock)
-static const GPathInfo HOUR_HAND_INFO = {
-  .num_points = 5,
-  .points = (GPoint[]) {
-    {-5, 12}, {-3, -43}, {0, -47}, {3, -43}, {5, 12}
-  }
-};
-
-static const GPathInfo MIN_HAND_INFO = {
-  .num_points = 5,
-  .points = (GPoint[]) {
-    {-4, 14}, {-2, -68}, {0, -73}, {2, -68}, {4, 14}
-  }
-};
+#ifdef PBL_ROUND
+  // 20% longer for larger round display
+  static const GPathInfo HOUR_HAND_INFO = {
+    .num_points = 5,
+    .points = (GPoint[]) {
+      {-5, 14}, {-3, -52}, {0, -56}, {3, -52}, {5, 14}
+    }
+  };
+  static const GPathInfo MIN_HAND_INFO = {
+    .num_points = 5,
+    .points = (GPoint[]) {
+      {-4, 17}, {-2, -82}, {0, -88}, {2, -82}, {4, 17}
+    }
+  };
+#else
+  static const GPathInfo HOUR_HAND_INFO = {
+    .num_points = 5,
+    .points = (GPoint[]) {
+      {-5, 12}, {-3, -43}, {0, -47}, {3, -43}, {5, 12}
+    }
+  };
+  static const GPathInfo MIN_HAND_INFO = {
+    .num_points = 5,
+    .points = (GPoint[]) {
+      {-4, 14}, {-2, -68}, {0, -73}, {2, -68}, {4, 14}
+    }
+  };
+#endif
 
 // ============================================================
 // Rounded-rectangle math
@@ -136,25 +151,45 @@ static void get_clock_geometry(GRect bounds, GPoint *center,
   int16_t w = bounds.size.w;
   int16_t h = bounds.size.h;
 
-  // Clock center: slightly above screen center (like real Casio)
+#ifdef PBL_ROUND
+  // Round display: center on screen, markers follow circle edge
+  center->x = w / 2;
+  center->y = h / 2;
+
+  // Circular markers at screen edge minus margin
+  int16_t margin = 8;
+  int16_t r = w / 2 - margin;
+  *hw     = r;
+  *hh_top = r;
+  *hh_bot = r;   // symmetric = circle
+  *cr     = r;   // full rounding = circle
+#else
+  // Rectangular display: clock center above screen center (Casio layout)
   center->x = w / 2;
   center->y = h * 41 / 100;
 
   // Marker rectangle spans full screen within bezel+margin
-  int16_t edge = 10;  // 4px bezel + 6px inner margin
+  int16_t edge = 10;
   *hw     = w / 2 - edge;
   *hh_top = center->y - edge;
   *hh_bot = h - edge - center->y;
   *cr     = 24;
+#endif
 }
 
 static GRect get_lcd_rect(GRect bounds) {
   int16_t w = bounds.size.w;
   int16_t h = bounds.size.h;
+#ifdef PBL_ROUND
+  int16_t lcd_w = w * 55 / 100;  // narrower to fit inside circular clip
+  int16_t lcd_h = h * 14 / 100;
+  int16_t lcd_y = h * 72 / 100;
+#else
   int16_t lcd_w = w * 68 / 100;
   int16_t lcd_h = h * 16 / 100;
-  int16_t lcd_x = (w - lcd_w) / 2;
   int16_t lcd_y = h * 74 / 100;
+#endif
+  int16_t lcd_x = (w - lcd_w) / 2;
   return GRect(lcd_x, lcd_y, lcd_w, lcd_h);
 }
 
@@ -166,6 +201,23 @@ static void draw_background(GContext *ctx, GRect bounds) {
   int16_t w = bounds.size.w;
   int16_t h = bounds.size.h;
 
+#ifdef PBL_ROUND
+  GPoint screen_center = GPoint(w / 2, h / 2);
+  int16_t screen_r = w / 2;
+
+  // Chrome bezel (outer circle)
+  graphics_context_set_fill_color(ctx, COLOR_BEZEL);
+  graphics_fill_circle(ctx, screen_center, screen_r);
+
+  // Teal dial
+  graphics_context_set_fill_color(ctx, COLOR_DIAL);
+  graphics_fill_circle(ctx, screen_center, screen_r - 4);
+
+  // Inner shadow for depth
+  graphics_context_set_stroke_color(ctx, COLOR_BEZEL_DARK);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_circle(ctx, screen_center, screen_r - 3);
+#else
   // Chrome bezel
   graphics_context_set_fill_color(ctx, COLOR_BEZEL);
   graphics_fill_rect(ctx, bounds, 8, GCornersAll);
@@ -179,6 +231,7 @@ static void draw_background(GContext *ctx, GRect bounds) {
   graphics_context_set_stroke_color(ctx, COLOR_BEZEL_DARK);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_round_rect(ctx, GRect(3, 3, w - 6, h - 6), 6);
+#endif
 }
 
 static void draw_shimmer(GContext *ctx, GPoint center) {
@@ -378,32 +431,45 @@ static void draw_markers(GContext *ctx, GPoint center,
 static void draw_labels(GContext *ctx, GPoint center) {
   graphics_context_set_text_color(ctx, COLOR_TEXT);
 
-  // "PEBBLE"
-  GRect r1 = GRect(center.x - 65, center.y - 55, 130, 30);
+  // "PEBBLE" and "VIBEZ" - on round, center the pair between top and middle
+#ifdef PBL_ROUND
+  int16_t pebble_y = center.y - 77;
+  int16_t vibez_y  = center.y - 50;
+#else
+  int16_t pebble_y = center.y - 55;
+  int16_t vibez_y  = center.y - 28;
+#endif
+  GRect r1 = GRect(center.x - 65, pebble_y, 130, 30);
   graphics_draw_text(ctx, "PEBBLE",
     fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
     r1, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
-  // "VIBEZ"
-  GRect r2 = GRect(center.x - 55, center.y - 28, 110, 16);
+  GRect r2 = GRect(center.x - 55, vibez_y, 110, 16);
   graphics_draw_text(ctx, "VIBEZ",
     fonts_get_system_font(FONT_KEY_GOTHIC_14),
     r2, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
   // "WATER RESIST"
-  GRect r3 = GRect(center.x - 55, center.y + 30, 110, 16);
+#ifdef PBL_ROUND
+  int16_t wr_offset = 20;
+  int16_t badge_offset = 36;
+#else
+  int16_t wr_offset = 30;
+  int16_t badge_offset = 46;
+#endif
+  GRect r3 = GRect(center.x - 55, center.y + wr_offset, 110, 16);
   graphics_draw_text(ctx, "WATER RESIST",
     fonts_get_system_font(FONT_KEY_GOTHIC_14),
     r3, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
   // "WR" badge
   int16_t bw = 26, bh = 16;
-  GRect badge = GRect(center.x - bw / 2, center.y + 46, bw, bh);
+  GRect badge = GRect(center.x - bw / 2, center.y + badge_offset, bw, bh);
   graphics_context_set_stroke_color(ctx, COLOR_TEXT);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_round_rect(ctx, badge, 3);
 
-  GRect r4 = GRect(center.x - bw / 2, center.y + 45, bw, bh);
+  GRect r4 = GRect(center.x - bw / 2, center.y + badge_offset - 1, bw, bh);
   graphics_draw_text(ctx, "WR",
     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
     r4, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
