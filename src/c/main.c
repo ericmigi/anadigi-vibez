@@ -281,7 +281,7 @@ static void draw_digital_time(GContext *ctx, GRect lcd) {
 
   // Colon (two dots)
   int16_t dot = st;
-  int16_t col_x = dx + col_w / 2 - dot / 2;
+  int16_t col_x = dx + col_w / 2 - dot / 2 - 2;
   graphics_fill_rect(ctx, GRect(col_x, dy + dh / 4 - dot / 2, dot, dot), 0, GCornerNone);
   graphics_fill_rect(ctx, GRect(col_x, dy + 3 * dh / 4 - dot / 2, dot, dot), 0, GCornerNone);
   dx += col_w;
