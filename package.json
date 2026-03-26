@@ -14,8 +14,6 @@
     "enableMultiJS": false,
     "targetPlatforms": [
       "emery",
-      "basalt",
-      "diorite",
       "gabbro"
     ],
     "watchapp": {
