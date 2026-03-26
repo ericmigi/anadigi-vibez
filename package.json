@@ -1,0 +1,27 @@
+{
+  "name": "casio-anadigi",
+  "author": "Eric",
+  "version": "1.0.0",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Casio AnaDigi",
+    "uuid": "66bc2b2e-c1a6-4567-9706-1173e239190f",
+    "sdkVersion": "3",
+    "enableMultiJS": false,
+    "targetPlatforms": [
+      "emery",
+      "basalt",
+      "diorite"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "resources": {
+      "media": []
+    }
+  }
+}
